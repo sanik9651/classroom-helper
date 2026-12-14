@@ -141,8 +141,8 @@
           <h4>2. Google Classroom OAuth2</h4>
           <p class="hint">
             Создайте проект в <a href="https://console.cloud.google.com/" target="_blank">Google Cloud Console</a>,
-            включите <b>Google Classroom API</b> и <b>Google Drive API</b>, создайте OAuth Client ID (тип <b>Desktop app</b>)
-            и вставьте данные ниже. Redirect URI: <code id="redirectUriHint">http://127.0.0.1:8765/oauth2callback</code>
+            включите <b>Google Classroom API</b> и <b>Google Drive API</b>, создайте OAuth Client ID (тип <b>Web application</b> для облака или <b>Desktop app</b>)
+            и добавьте в <b>Authorized redirect URIs</b> адрес: <code id="redirectUriHint">http://127.0.0.1:8080/oauth2callback</code>
           </p>
           <label>Client ID</label>
           <input type="text" id="cfgClientId" placeholder="...apps.googleusercontent.com" />

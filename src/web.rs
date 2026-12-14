@@ -33,6 +33,7 @@ pub struct AppState {
     pub sync_status: RwLock<SyncStatus>,
     pub local_ip: String,
     pub port: u16,
+    pub pending_redirect_uri: RwLock<Option<String>>,
 }
 
 pub type SharedState = Arc<AppState>;
@@ -41,11 +42,13 @@ pub fn router(state: SharedState) -> Router {
     Router::new()
         .route("/", get(serve_index))
         .route("/mobile", get(serve_mobile))
+        .route("/oauth2callback", get(api_oauth2_callback))
         .route("/style.css", get(serve_css))
         .route("/app.js", get(serve_js))
         .route("/api/status", get(api_status))
         .route("/api/config", get(api_get_config).post(api_save_config))
         .route("/api/google/auth", post(api_google_auth))
+        .route("/api/google/auth-url", post(api_google_auth_url))
         .route("/api/google/sync", post(api_google_sync))
         .route("/api/courses", get(api_courses))
         .route("/api/assignments", get(api_assignments))
@@ -139,6 +142,66 @@ async fn api_google_auth(State(state): State<SharedState>) -> impl IntoResponse 
     match gc.run_oauth_flow().await {
         Ok(_) => Json(json!({ "ok": true })).into_response(),
         Err(e) => err_resp(StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct AuthUrlReq {
+    redirect_uri: String,
+}
+
+async fn api_google_auth_url(
+    State(state): State<SharedState>,
+    Json(req): Json<AuthUrlReq>,
+) -> impl IntoResponse {
+    let cfg = state.config.read().unwrap().google.clone();
+    let gc = GoogleClient::new(cfg);
+    match gc.build_auth_url_with_redirect(&req.redirect_uri) {
+        Ok(auth_url) => {
+            *state.pending_redirect_uri.write().unwrap() = Some(req.redirect_uri);
+            Json(json!({ "auth_url": auth_url })).into_response()
+        }
+        Err(e) => err_resp(StatusCode::BAD_REQUEST, e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct OAuthCallbackQuery {
+    code: Option<String>,
+    error: Option<String>,
+}
+
+async fn api_oauth2_callback(
+    State(state): State<SharedState>,
+    Query(q): Query<OAuthCallbackQuery>,
+) -> Html<String> {
+    if let Some(err) = q.error {
+        return Html(format!(
+            "<html><body style='font-family:sans-serif;background:#090a10;color:#f9f8ff;text-align:center;padding:50px;'><h2>Ошибка авторизации Google</h2><p>{}</p><a href='/' style='color:#ad80ff;'>Вернуться в Classroom Helper</a></body></html>",
+            err
+        ));
+    }
+    let Some(code) = q.code else {
+        return Html("<html><body style='font-family:sans-serif;background:#090a10;color:#f9f8ff;text-align:center;padding:50px;'><h2>Код авторизации не получен</h2><a href='/' style='color:#ad80ff;'>Вернуться</a></body></html>".to_string());
+    };
+
+    let redirect_uri = state
+        .pending_redirect_uri
+        .read()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(|| "http://127.0.0.1:8080/oauth2callback".to_string());
+
+    let cfg = state.config.read().unwrap().google.clone();
+    let gc = GoogleClient::new(cfg);
+    match gc.complete_oauth_code(&code, &redirect_uri).await {
+        Ok(_) => Html(
+            "<html><body style='font-family:sans-serif;background:#090a10;color:#f9f8ff;text-align:center;padding:50px;'><h2>✅ Google аккаунт подключён!</h2><p>Перенаправляю обратно...</p><script>setTimeout(()=>window.location.href='/',1200);</script></body></html>".to_string(),
+        ),
+        Err(e) => Html(format!(
+            "<html><body style='font-family:sans-serif;background:#090a10;color:#f9f8ff;text-align:center;padding:50px;'><h2>Ошибка обмена токена</h2><p>{}</p><a href='/' style='color:#ad80ff;'>Вернуться</a></body></html>",
+            e
+        )),
     }
 }
 

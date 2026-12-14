@@ -47,7 +47,7 @@ impl GoogleClient {
         format!("http://127.0.0.1:{}/oauth2callback", self.cfg.redirect_port)
     }
 
-    pub fn build_auth_url(&self) -> Result<String> {
+    pub fn build_auth_url_with_redirect(&self, redirect_uri: &str) -> Result<String> {
         if !self.is_configured() {
             return Err(anyhow!(
                 "Google client_id и client_secret не настроены в Настройках"
@@ -64,12 +64,16 @@ impl GoogleClient {
         let mut url = Url::parse("https://accounts.google.com/o/oauth2/v2/auth")?;
         url.query_pairs_mut()
             .append_pair("client_id", self.cfg.client_id.trim())
-            .append_pair("redirect_uri", &self.redirect_uri())
+            .append_pair("redirect_uri", redirect_uri)
             .append_pair("response_type", "code")
             .append_pair("scope", &scopes)
             .append_pair("access_type", "offline")
             .append_pair("prompt", "consent");
         Ok(url.to_string())
+    }
+
+    pub fn build_auth_url(&self) -> Result<String> {
+        self.build_auth_url_with_redirect(&self.redirect_uri())
     }
 
     pub async fn run_oauth_flow(&self) -> Result<StoredTokens> {
@@ -128,7 +132,17 @@ impl GoogleClient {
         Ok(tokens)
     }
 
+    pub async fn complete_oauth_code(&self, code: &str, redirect_uri: &str) -> Result<StoredTokens> {
+        let tokens = self.exchange_code_with_redirect(code, redirect_uri).await?;
+        self.save_tokens(&tokens)?;
+        Ok(tokens)
+    }
+
     async fn exchange_code(&self, code: &str) -> Result<StoredTokens> {
+        self.exchange_code_with_redirect(code, &self.redirect_uri()).await
+    }
+
+    async fn exchange_code_with_redirect(&self, code: &str, redirect_uri: &str) -> Result<StoredTokens> {
         #[derive(Deserialize)]
         struct TokenResp {
             access_token: String,
@@ -143,7 +157,7 @@ impl GoogleClient {
                 ("code", code),
                 ("client_id", self.cfg.client_id.trim()),
                 ("client_secret", self.cfg.client_secret.trim()),
-                ("redirect_uri", &self.redirect_uri()),
+                ("redirect_uri", redirect_uri),
                 ("grant_type", "authorization_code"),
             ])
             .send()

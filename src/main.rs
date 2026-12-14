@@ -45,6 +45,7 @@ async fn main() -> Result<()> {
         sync_status: RwLock::new(web::SyncStatus::default()),
         local_ip: local_ip.clone(),
         port,
+        pending_redirect_uri: RwLock::new(None),
     });
 
     // Auto-sync on startup and every 20 minutes if Google Classroom is connected

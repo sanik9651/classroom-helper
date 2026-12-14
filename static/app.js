@@ -59,8 +59,8 @@ async function loadStatus() {
     }
 
     const redirectHint = document.getElementById("redirectUriHint");
-    if (redirectHint && st.redirect_uri) {
-      redirectHint.textContent = st.redirect_uri;
+    if (redirectHint) {
+      redirectHint.textContent = `${window.location.origin}/oauth2callback`;
     }
     if (st.mobile_url) {
       state.mobileUrl = st.mobile_url;
@@ -474,7 +474,6 @@ document.getElementById("saveConfigBtn").addEventListener("click", async () => {
 });
 
 document.getElementById("googleAuthBtn").addEventListener("click", async () => {
-  // Save client_id/secret first
   const cur = await api("/api/config");
   cur.google.client_id = document.getElementById("cfgClientId").value.trim();
   cur.google.client_secret = document.getElementById("cfgClientSecret").value.trim();
@@ -484,11 +483,14 @@ document.getElementById("googleAuthBtn").addEventListener("click", async () => {
     body: JSON.stringify(cur),
   });
 
-  showToast("Открываю браузер для входа в Google...");
   try {
-    await api("/api/google/auth", { method: "POST" });
-    showToast("Google аккаунт успешно подключён!");
-    loadStatus();
+    const redirectUri = `${window.location.origin}/oauth2callback`;
+    const res = await api("/api/google/auth-url", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ redirect_uri: redirectUri }),
+    });
+    window.location.href = res.auth_url;
   } catch (e) {
     showToast(e.message, true);
   }
