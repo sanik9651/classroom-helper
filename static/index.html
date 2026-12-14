@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Classroom Helper — ДЗ 11 класс</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+  <!-- KaTeX for math formulas -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <!-- Marked for markdown -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <!-- QRCode for mobile upload -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">📓</div>
+        <div style="flex:1;">
+          <h1>Classroom Helper</h1>
+          <span class="subtitle">11 КЛАСС • ТЕТРАДЬ</span>
+        </div>
+        <button class="icon-btn" id="themeToggleBtn" title="Сменить тему">☀️</button>
+      </div>
+
+      <div class="status-card" id="statusCard">
+        <div class="status-row">
+          <span>Google Classroom:</span>
+          <span id="googleStatusBadge" class="badge badge-warn">Не подключён</span>
+        </div>
+        <div class="status-row">
+          <span>Нейросеть:</span>
+          <span id="aiStatusBadge" class="badge badge-warn">Нет ключа</span>
+        </div>
+      </div>
+
+      <div class="sidebar-actions">
+        <button class="btn btn-primary" id="syncBtn">🔄 Обновить сейчас</button>
+        <button class="btn btn-secondary" id="manualBtn">➕ Добавить ДЗ вручную</button>
+        <button class="btn btn-secondary" id="phoneBtn">📱 Загрузить с телефона</button>
+        <button class="btn btn-ghost" id="textbooksBtn">📚 Учебники (PDF)</button>
+        <button class="btn btn-ghost" id="settingsBtn">⚙️ Настройки</button>
+      </div>
+
+      <div class="courses-section">
+        <div class="section-title">Предметы</div>
+        <ul id="coursesList" class="courses-list">
+          <li class="course-item active" data-course="">Все задания</li>
+        </ul>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <section class="assignments-pane">
+        <div class="pane-header">
+          <h2 id="currentCourseTitle">Все задания</h2>
+          <div class="filter-pills">
+            <button class="pill active" data-filter="pending">Нужно сделать</button>
+            <button class="pill" data-filter="no_due">Без срока</button>
+            <button class="pill" data-filter="done">Выполнено ✓</button>
+            <button class="pill" data-filter="all">Все</button>
+          </div>
+        </div>
+        <div id="assignmentsList" class="assignments-list">
+          <div class="empty-state">
+            Нажмите <b>«Синхронизировать»</b> или <b>«Добавить ДЗ вручную»</b>, чтобы начать.
+          </div>
+        </div>
+      </section>
+
+      <section class="detail-pane" id="detailPane">
+        <div class="empty-detail">
+          <div class="empty-icon">✍️</div>
+          <h3>Выберите задание слева</h3>
+          <p>Здесь появится условие, материалы учителя, чертёж и готовое решение для переписывания в тетрадь.</p>
+        </div>
+      </section>
+
+      <aside class="chat-sidebar" id="chatSidebar">
+        <div class="chat-header">
+          <div>
+            <h3>💬 Чат по ДЗ</h3>
+            <span class="chat-subtitle" id="chatAssignmentLabel">Выберите задание</span>
+          </div>
+          <button class="icon-btn" id="toggleChatBtn" title="Скрыть чат">✕</button>
+        </div>
+        <div class="chat-messages" id="chatMessages">
+          <div class="empty-state">Выберите задание, чтобы задать вопросы или попросить правки к решению.</div>
+        </div>
+        <div class="chat-quick-chips" id="chatQuickChips">
+          <button class="chip" onclick="sendQuickChat('Объясни решение подробнее шаг за шагом')">💡 Объясни подробнее</button>
+          <button class="chip" onclick="sendQuickChat('Сделай решение короче для переписывания в тетрадь')">✂️ Сделай короче</button>
+          <button class="chip" onclick="sendQuickChat('Обнови .docx документ по моим правкам')">📄 Обнови .docx</button>
+        </div>
+        <div class="chat-input-bar">
+          <textarea id="chatInput" rows="2" placeholder="Спросить или попросить правку... (Enter — отправить)"></textarea>
+          <button class="btn btn-primary" id="chatSendBtn">➤</button>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal hidden" id="settingsModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>⚙️ Настройки подключения</h3>
+        <button class="close-btn" onclick="closeModal('settingsModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <h4>1. Нейросеть (для решения ДЗ)</h4>
+          <label>Провайдер</label>
+          <select id="cfgProvider">
+            <option value="agy">Antigravity CLI (agy — без API-ключа!)</option>
+            <option value="gemini">Google Gemini API</option>
+            <option value="openai_compatible">OpenAI-совместимый (OpenAI / OpenRouter / Ollama)</option>
+          </select>
+          <div id="apiKeyGroup">
+            <label>API-ключ</label>
+            <input type="password" id="cfgApiKey" placeholder="Вставьте API-ключ..." />
+          </div>
+          <label>Модель</label>
+          <input type="text" id="cfgModel" placeholder="gemini-4-hydrogen-medium" />
+          <p class="hint" id="agyModelHint">
+            Доступные модели agy: <code>gemini-4-hydrogen-medium</code>, <code>gemini-4-hydrogen-high</code>, <code>gemini-4-hydrogen-xhigh</code>, <code>gemini-4-hydrogen-low</code>
+          </p>
+          <div id="openaiBaseGroup" class="hidden">
+            <label>Base URL (для OpenAI-совместимого API)</label>
+            <input type="text" id="cfgBaseUrl" placeholder="https://api.openai.com/v1" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <h4>2. Google Classroom OAuth2</h4>
+          <p class="hint">
+            Создайте проект в <a href="https://console.cloud.google.com/" target="_blank">Google Cloud Console</a>,
+            включите <b>Google Classroom API</b> и <b>Google Drive API</b>, создайте OAuth Client ID (тип <b>Desktop app</b>)
+            и вставьте данные ниже. Redirect URI: <code id="redirectUriHint">http://127.0.0.1:8765/oauth2callback</code>
+          </p>
+          <label>Client ID</label>
+          <input type="text" id="cfgClientId" placeholder="...apps.googleusercontent.com" />
+          <label>Client Secret</label>
+          <input type="password" id="cfgClientSecret" placeholder="GOCSPX-..." />
+          <button class="btn btn-secondary" id="googleAuthBtn" type="button">🔐 Войти в Google аккаунт</button>
+        </div>
+
+        <div class="form-group">
+          <h4>3. Профиль ученика</h4>
+          <label>Язык решений</label>
+          <select id="cfgLanguage">
+            <option value="uk">Українська (як в школі)</option>
+            <option value="ru">Русский</option>
+          </select>
+          <label>Стиль оформления</label>
+          <textarea id="cfgStyle" rows="2"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="saveConfigBtn">Сохранить настройки</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Textbooks Modal -->
+  <div class="modal hidden" id="textbooksModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>📚 PDF-учебники</h3>
+        <button class="close-btn" onclick="closeModal('textbooksModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint">
+          Положите PDF-файлы учебников в папку <code>textbooks/</code> (например: <code>algebra_11.pdf</code>, <code>geometriya_11.pdf</code>, <code>fizika_11.pdf</code>) и нажмите «Проиндексировать».
+          Когда учитель задаст только номера (например, «№ 145, 148»), программа сама найдёт условия!
+        </p>
+        <div id="textbooksList" class="textbooks-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="indexTextbooksBtn">🔍 Проиндексировать учебники</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Manual Assignment Modal -->
+  <div class="modal hidden" id="manualModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>➕ Добавить задание вручную</h3>
+        <button class="close-btn" onclick="closeModal('manualModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <label>Предмет</label>
+        <select id="manCourseSelect">
+          <option value="Математика дополнительные">Математика дополнительные</option>
+          <option value="Английский дополнительные">Английский дополнительные</option>
+          <option value="__custom__">Другой предмет (ввести вручную)...</option>
+        </select>
+        <input type="text" id="manCourse" class="hidden" placeholder="Введите название предмета..." />
+        <label>Название</label>
+        <input type="text" id="manTitle" placeholder="Например: Доп. задачи (20 фото)" />
+        <label>Условие / комментарий (необязательно)</label>
+        <textarea id="manDesc" rows="3" placeholder="Вставьте текст задачи или комментарий..."></textarea>
+        <label>Фотографии (можно выбрать сразу 20–30 шт)</label>
+        <input type="file" id="manPhotos" accept="image/*" multiple />
+        <label>Срок сдачи (необязательно)</label>
+        <input type="date" id="manDue" />
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="createManualBtn">Создать задание</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Phone Upload QR Modal -->
+  <div class="modal hidden" id="phoneModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>📱 Загрузка фото с телефона</h3>
+        <button class="close-btn" onclick="closeModal('phoneModal')">✕</button>
+      </div>
+      <div class="modal-body" style="align-items:center;text-align:center;">
+        <p class="hint">
+          Отсканируйте QR-код камерой телефона (телефон и ПК должны быть в одной Wi-Fi сети)
+          и отправьте сразу 20–30 фото на ПК:
+        </p>
+        <div id="phoneQrBox" style="background:#fff;padding:14px;border-radius:12px;margin:8px 0;"></div>
+        <a id="phoneUrlLink" href="#" target="_blank" style="font-size:14px;font-weight:700;word-break:break-all;"></a>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Загрузка фото с телефона — Classroom Helper</title>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #090a10;
+      --surface: #101118;
+      --surface2: #14151e;
+      --edge: rgba(255, 255, 255, 0.1);
+      --text: #f9f8ff;
+      --muted: #9796aa;
+      --accent: #ad80ff;
+      --green: #70deb4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "DM Sans", -apple-system, sans-serif;
+      min-height: 100vh;
+    }
+    .card {
+      max-width: 480px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--edge);
+      border-radius: 18px;
+      padding: 20px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+    }
+    h1 {
+      font-family: "Plus Jakarta Sans", sans-serif;
+      font-size: 19px;
+      margin: 0 0 4px 0;
+    }
+    .sub { font-size: 13px; color: var(--muted); margin-bottom: 16px; }
+    label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 12px 0 6px; }
+    select, input[type="text"], input[type="date"], textarea {
+      width: 100%;
+      padding: 11px 12px;
+      background: var(--surface2);
+      border: 1px solid var(--edge);
+      border-radius: 11px;
+      color: var(--text);
+      font-size: 15px;
+      font-family: inherit;
+    }
+    .file-box {
+      margin-top: 14px;
+      border: 2px dashed rgba(173, 128, 255, 0.45);
+      border-radius: 14px;
+      padding: 22px 14px;
+      text-align: center;
+      background: rgba(169, 117, 255, 0.06);
+      cursor: pointer;
+    }
+    .file-box input { display: none; }
+    .btn {
+      width: 100%;
+      margin-top: 16px;
+      padding: 14px;
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(105deg, #a967f1, #7785fc);
+      color: white;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn:disabled { opacity: 0.5; }
+    .progress-wrap {
+      margin-top: 14px;
+      background: var(--surface2);
+      border-radius: 999px;
+      height: 10px;
+      overflow: hidden;
+      display: none;
+    }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #a967f1, #70deb4);
+      transition: width 0.2s;
+    }
+    .status {
+      margin-top: 12px;
+      font-size: 14px;
+      text-align: center;
+      color: var(--green);
+      font-weight: 600;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>📱 Отправка фото на ПК</h1>
+    <div class="sub">Выберите предмет и до 20–30 фото сразу</div>
+
+    <label>Режим</label>
+    <select id="modeSelect">
+      <option value="new">Создать новое задание</option>
+      <option value="existing">Добавить фото к существующему заданию</option>
+    </select>
+
+    <div id="newFields">
+      <label>Предмет</label>
+      <select id="courseSelect">
+        <option value="Математика дополнительные">Математика дополнительные</option>
+        <option value="Английский дополнительные">Английский дополнительные</option>
+      </select>
+      <label>Название задания (необязательно)</label>
+      <input type="text" id="titleInput" placeholder="Например: Тест / Задачи на завтра" />
+      <label>Комментарий (необязательно)</label>
+      <textarea id="descInput" rows="2" placeholder="Что нужно сделать..."></textarea>
+    </div>
+
+    <div id="existingFields" class="hidden">
+      <label>Выберите задание</label>
+      <select id="assignmentSelect"></select>
+    </div>
+
+    <label class="file-box" for="photosInput">
+      <div style="font-size:28px;margin-bottom:6px;">📷</div>
+      <div id="fileLabel" style="font-weight:600;">Нажмите, чтобы выбрать фото (можно 20–30 шт)</div>
+      <input type="file" id="photosInput" accept="image/*" multiple />
+    </label>
+
+    <button class="btn" id="sendBtn">📤 Отправить на ПК</button>
+
+    <div class="progress-wrap" id="progressWrap">
+      <div class="progress-bar" id="progressBar"></div>
+    </div>
+    <div class="status" id="statusText"></div>
+  </div>
+
+  <script>
+    const modeSelect = document.getElementById("modeSelect");
+    const newFields = document.getElementById("newFields");
+    const existingFields = document.getElementById("existingFields");
+    const photosInput = document.getElementById("photosInput");
+    const fileLabel = document.getElementById("fileLabel");
+    const sendBtn = document.getElementById("sendBtn");
+    const progressWrap = document.getElementById("progressWrap");
+    const progressBar = document.getElementById("progressBar");
+    const statusText = document.getElementById("statusText");
+
+    modeSelect.addEventListener("change", async () => {
+      const isNew = modeSelect.value === "new";
+      newFields.classList.toggle("hidden", !isNew);
+      existingFields.classList.toggle("hidden", isNew);
+      if (!isNew) {
+        const res = await fetch("/api/assignments");
+        const list = await res.json();
+        const sel = document.getElementById("assignmentSelect");
+        sel.innerHTML = list.slice(0, 40).map(a =>
+          `<option value="${a.id}">${a.course_name} — ${a.title}</option>`
+        ).join("");
+      }
+    });
+
+    photosInput.addEventListener("change", () => {
+      const count = photosInput.files.length;
+      fileLabel.textContent = count > 0
+        ? `Выбрано фото: ${count} шт.`
+        : "Нажмите, чтобы выбрать фото (можно 20–30 шт)";
+    });
+
+    sendBtn.addEventListener("click", async () => {
+      const files = Array.from(photosInput.files || []);
+      if (files.length === 0) {
+        statusText.style.color = "#ffbf87";
+        statusText.textContent = "Сначала выберите хотя бы одно фото!";
+        return;
+      }
+
+      sendBtn.disabled = true;
+      progressWrap.style.display = "block";
+      progressBar.style.width = "0%";
+      statusText.style.color = "#ad80ff";
+      statusText.textContent = "Создаю задание...";
+
+      try {
+        let assignmentId = "";
+        if (modeSelect.value === "new") {
+          const course_name = document.getElementById("courseSelect").value;
+          const now = new Date();
+          const autoTitle = `Доп. задание (${now.toLocaleDateString("ru-RU")})`;
+          const title = document.getElementById("titleInput").value.trim() || autoTitle;
+          const description = document.getElementById("descInput").value.trim();
+
+          const r = await fetch("/api/assignments/manual", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ course_name, title, description, due_date: null }),
+          });
+          const created = await r.json();
+          if (!r.ok) throw new Error(created.error || "Ошибка создания задания");
+          assignmentId = created.id;
+        } else {
+          assignmentId = document.getElementById("assignmentSelect").value;
+          if (!assignmentId) throw new Error("Выберите задание");
+        }
+
+        // Upload in batches of 5 for reliable Wi-Fi transfer
+        const batchSize = 5;
+        let uploaded = 0;
+        for (let i = 0; i < files.length; i += batchSize) {
+          const batch = files.slice(i, i + batchSize);
+          const fd = new FormData();
+          for (const f of batch) fd.append("file", f);
+
+          statusText.textContent = `Загружаю фото ${uploaded + 1}–${Math.min(uploaded + batch.length, files.length)} из ${files.length}...`;
+          const ur = await fetch(`/api/assignments/${encodeURIComponent(assignmentId)}/upload`, {
+            method: "POST",
+            body: fd,
+          });
+          if (!ur.ok) throw new Error("Ошибка при загрузке фото");
+          uploaded += batch.length;
+          progressBar.style.width = `${Math.round((uploaded / files.length) * 100)}%`;
+        }
+
+        statusText.style.color = "#70deb4";
+        statusText.textContent = `✅ Готово! Загружено ${uploaded} фото. Можешь решать на ПК!`;
+        photosInput.value = "";
+        fileLabel.textContent = "Нажмите, чтобы выбрать фото (можно 20–30 шт)";
+      } catch (e) {
+        statusText.style.color = "#ffbf87";
+        statusText.textContent = "Ошибка: " + e.message;
+      } finally {
+        sendBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

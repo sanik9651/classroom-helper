@@ -1,0 +1,24 @@
+[package]
+name = "classroom-helper"
+version = "0.1.0"
+edition = "2021"
+description = "11th grade Google Classroom homework helper with textbook PDF lookup, Google Forms parser, AI solver, and SVG geometry diagrams"
+
+[dependencies]
+anyhow = "1.0"
+axum = { version = "0.7", features = ["multipart"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+open = "5.3"
+regex = "1.11"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.43", features = ["full"] }
+toml = "0.8"
+tower-http = { version = "0.6", features = ["cors"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2.5"
+uuid = { version = "1.11", features = ["v4"] }

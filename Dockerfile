@@ -1,0 +1,22 @@
+FROM rust:1.83-slim-bookworm AS builder
+WORKDIR /app
+COPY Cargo.toml Cargo.lock* ./
+COPY src ./src
+COPY static ./static
+RUN cargo build --release
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    poppler-utils \
+    python3 \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY --from=builder /app/target/release/classroom-helper /usr/local/bin/classroom-helper
+COPY textbooks ./textbooks
+
+RUN mkdir -p /app/data/attachments /app/data/generated
+
+EXPOSE 8080
+CMD ["classroom-helper"]
