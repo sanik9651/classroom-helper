@@ -92,17 +92,59 @@ pub fn reindex_textbook(cfg: &TextbooksConfig, db: &Database, filename: &str) ->
     Ok(count)
 }
 
-pub fn find_matching_textbook(cfg: &TextbooksConfig, course_name: &str) -> Option<String> {
+pub fn find_matching_textbooks(
+    cfg: &TextbooksConfig,
+    course_name: &str,
+    assignment_text: &str,
+) -> Vec<String> {
     let lower_course = course_name.to_lowercase();
+    let lower_text = assignment_text.to_lowercase();
+    let mut matched = Vec::new();
+
     for (kw, pdf_name) in &cfg.subject_map {
         if lower_course.contains(&kw.to_lowercase()) {
             let p = Path::new(&cfg.directory).join(pdf_name);
-            if p.exists() {
-                return Some(pdf_name.clone());
+            if p.exists() && !matched.contains(pdf_name) {
+                matched.push(pdf_name.clone());
             }
         }
     }
-    None
+
+    // In 11th grade Ukrainian Classroom, the course is often named simply "Математика"
+    if lower_course.contains("математика") {
+        let is_geom = [
+            "геометр", "стереометр", "призм", "пірамід", "конус", "циліндр",
+            "куля", "сфер", "многогран", "тіла обертання", "переріз", "вектор",
+            "координат", "об'єм", "площа поверхн", "апофем", "твірн",
+        ]
+        .iter()
+        .any(|k| lower_text.contains(k));
+
+        let is_alg = [
+            "алгебр", "функц", "похідн", "інтеграл", "первісн", "ймовірн",
+            "комбінатор", "логарифм", "показников", "рівнян", "нерівн",
+            "послідовн", "тригонометр",
+        ]
+        .iter()
+        .any(|k| lower_text.contains(k));
+
+        let candidates = if is_geom && !is_alg {
+            vec!["geometriya_11.pdf", "algebra_11.pdf"]
+        } else if is_alg && !is_geom {
+            vec!["algebra_11.pdf", "geometriya_11.pdf"]
+        } else {
+            vec!["algebra_11.pdf", "geometriya_11.pdf"]
+        };
+
+        for pdf_name in candidates {
+            let p = Path::new(&cfg.directory).join(pdf_name);
+            if p.exists() && !matched.iter().any(|m| m == pdf_name) {
+                matched.push(pdf_name.to_string());
+            }
+        }
+    }
+
+    matched
 }
 
 pub fn extract_exercise_terms(text: &str) -> Vec<String> {
@@ -174,31 +216,40 @@ pub fn lookup_textbook_snippets(
     course_name: &str,
     assignment_text: &str,
 ) -> Result<String> {
-    let Some(pdf_name) = find_matching_textbook(cfg, course_name) else {
+    let pdfs = find_matching_textbooks(cfg, course_name, assignment_text);
+    if pdfs.is_empty() {
         return Ok(String::new());
-    };
+    }
     let raw_terms = extract_exercise_terms(assignment_text);
     if raw_terms.is_empty() {
         return Ok(String::new());
     }
-    let offset = cfg.paragraph_offsets.get(&pdf_name).copied().unwrap_or(0);
-    let terms = apply_paragraph_offset(&raw_terms, offset);
-    let pages = db.search_textbook_pages(&pdf_name, &terms, 5)?;
-    if pages.is_empty() {
-        return Ok(String::new());
-    }
-    let mut out = format!("=== Фрагменты из учебника {} ===\n", pdf_name);
-    if offset != 0 {
-        out.push_str(&format!(
-            "(ВАЖНО: в этом электронном учебнике нумерация тем сдвинута на {:+}. Например, № 15.2 в задании учителя соответствует № {} в PDF — решай именно задачи со сдвигом {:+}!)\n",
-            offset,
-            15 + offset,
-            offset
-        ));
-    }
-    for (page_num, content) in pages {
-        let trimmed: String = content.chars().take(3500).collect();
-        out.push_str(&format!("\n--- Страница PDF {} ---\n{}\n", page_num, trimmed));
+
+    let mut out = String::new();
+    for pdf_name in pdfs {
+        let offset = cfg.paragraph_offsets.get(&pdf_name).copied().unwrap_or(0);
+        let terms = apply_paragraph_offset(&raw_terms, offset);
+        let pages = db.search_textbook_pages(&pdf_name, &terms, 5)?;
+        if pages.is_empty() {
+            continue;
+        }
+        out.push_str(&format!("=== Фрагменты из учебника {} ===\n", pdf_name));
+        if offset != 0 {
+            out.push_str(&format!(
+                "(ВАЖНО: в этом электронном учебнике нумерация тем сдвинута на {:+}. Например, № 15.2 в задании учителя соответствует № {} в PDF — решай именно задачи со сдвигом {:+}!)\n",
+                offset,
+                15 + offset,
+                offset
+            ));
+        }
+        for (page_num, content) in pages {
+            let trimmed: String = content.chars().take(3500).collect();
+            out.push_str(&format!("\n--- Страница PDF {} ---\n{}\n", page_num, trimmed));
+        }
+        // If first prioritized textbook already matched strongly, don't mix in the second one
+        if out.len() > 200 {
+            break;
+        }
     }
     Ok(out)
 }
