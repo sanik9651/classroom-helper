@@ -297,13 +297,18 @@ impl Solver {
         images: &[(String, String)], // (mime_type, base64)
     ) -> Result<String> {
         let primary = if cfg.model.trim().is_empty() {
-            "gemini-2.5-flash"
+            "gemini-3.8-flash"
         } else {
             cfg.model.trim()
         };
 
         let mut models = vec![primary.to_string()];
-        for fb in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"] {
+        for fb in [
+            "gemini-3.8-flash",
+            "gemini-2.5-flash",
+            "gemini-2.5-pro",
+            "gemini-2.5-flash-lite",
+        ] {
             if !models.iter().any(|m| m == fb) {
                 models.push(fb.to_string());
             }
@@ -333,7 +338,7 @@ impl Solver {
             }
         });
 
-        let mut last_err = anyhow!("Неизвестная ошибка Gemini API");
+        let mut errors: Vec<String> = Vec::new();
         for model in &models {
             let url = format!(
                 "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
@@ -341,13 +346,15 @@ impl Solver {
                 cfg.api_key.trim()
             );
 
-            for attempt in 0..2 {
+            for attempt in 0..3 {
                 let resp = match self.http.post(&url).json(&body).send().await {
                     Ok(r) => r,
                     Err(e) => {
-                        last_err = anyhow!("Ошибка сети Gemini API: {}", e);
-                        if attempt == 0 {
-                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                        let msg = format!("{}: сеть ({})", model, e);
+                        if attempt == 2 {
+                            errors.push(msg);
+                        } else {
+                            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                         }
                         continue;
                     }
@@ -359,14 +366,13 @@ impl Solver {
                     {
                         return Ok(text.to_string());
                     }
-                    last_err = anyhow!("Пустой ответ от Gemini API ({})", model);
+                    errors.push(format!("{}: пустой ответ", model));
                     break;
                 }
 
                 let msg = val["error"]["message"]
                     .as_str()
                     .unwrap_or("Неизвестная ошибка Gemini API");
-                last_err = anyhow!("Gemini API ({} / {}): {}", model, status, msg);
 
                 let lower = msg.to_lowercase();
                 let is_transient = status.as_u16() == 503
@@ -374,16 +380,17 @@ impl Solver {
                     || lower.contains("high demand")
                     || lower.contains("overloaded")
                     || lower.contains("unavailable");
-                if is_transient && attempt == 0 {
-                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                if is_transient && attempt < 2 {
+                    let wait_secs = if attempt == 0 { 4 } else { 8 };
+                    tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
                     continue;
                 }
-                // Non-retryable or second attempt failed -> try next fallback model
+                errors.push(format!("{} ({}): {}", model, status, msg));
                 break;
             }
         }
 
-        Err(last_err)
+        Err(anyhow!("Gemini API не ответил: {}", errors.join(" | ")))
     }
 
     async fn call_openai_compatible(
