@@ -43,7 +43,7 @@ impl Solver {
             ));
         }
 
-        match ai_cfg.provider.as_str() {
+        let primary_res = match ai_cfg.provider.as_str() {
             "agy" => {
                 self.call_agy(ai_cfg, system_prompt, user_prompt, assignment)
                     .await
@@ -56,6 +56,33 @@ impl Solver {
                 self.call_gemini(ai_cfg, system_prompt, user_prompt, images)
                     .await
             }
+        };
+
+        if primary_res.is_ok() || ai_cfg.backup_api_key.trim().is_empty() {
+            return primary_res;
+        }
+
+        // Failover to backup OpenAI-compatible provider (e.g. OpenRouter)
+        let backup_cfg = AiConfig {
+            provider: "openai_compatible".to_string(),
+            api_key: ai_cfg.backup_api_key.clone(),
+            model: ai_cfg.backup_model.clone(),
+            openai_base_url: ai_cfg.backup_base_url.clone(),
+            auto_solve: ai_cfg.auto_solve,
+            backup_api_key: String::new(),
+            backup_model: String::new(),
+            backup_base_url: String::new(),
+        };
+        match self
+            .call_openai_compatible(&backup_cfg, system_prompt, user_prompt, images)
+            .await
+        {
+            Ok(txt) => Ok(txt),
+            Err(backup_err) => Err(anyhow!(
+                "{} | Резервный API тоже не ответил: {}",
+                primary_res.unwrap_err(),
+                backup_err
+            )),
         }
     }
 
@@ -305,9 +332,8 @@ impl Solver {
         let mut models = vec![primary.to_string()];
         for fb in [
             "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
             "gemini-2.5-flash",
-            "gemini-2.5-pro",
-            "gemini-2.5-flash-lite",
         ] {
             if !models.iter().any(|m| m == fb) {
                 models.push(fb.to_string());
@@ -346,15 +372,15 @@ impl Solver {
                 cfg.api_key.trim()
             );
 
-            for attempt in 0..3 {
+            for attempt in 0..2 {
                 let resp = match self.http.post(&url).json(&body).send().await {
                     Ok(r) => r,
                     Err(e) => {
                         let msg = format!("{}: сеть ({})", model, e);
-                        if attempt == 2 {
+                        if attempt == 1 {
                             errors.push(msg);
                         } else {
-                            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                         }
                         continue;
                     }
@@ -380,9 +406,8 @@ impl Solver {
                     || lower.contains("high demand")
                     || lower.contains("overloaded")
                     || lower.contains("unavailable");
-                if is_transient && attempt < 2 {
-                    let wait_secs = if attempt == 0 { 4 } else { 8 };
-                    tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
+                if is_transient && attempt == 0 {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     continue;
                 }
                 errors.push(format!("{} ({}): {}", model, status, msg));

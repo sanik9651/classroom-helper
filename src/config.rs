@@ -70,6 +70,21 @@ pub struct AiConfig {
     pub openai_base_url: String,
     #[serde(default)]
     pub auto_solve: bool,
+    /// Optional backup OpenAI-compatible provider (e.g. OpenRouter) used if primary fails (503 high demand)
+    #[serde(default)]
+    pub backup_api_key: String,
+    #[serde(default = "default_backup_model")]
+    pub backup_model: String,
+    #[serde(default = "default_backup_base_url")]
+    pub backup_base_url: String,
+}
+
+fn default_backup_model() -> String {
+    "qwen/qwen2.5-vl-72b-instruct:free".to_string()
+}
+
+fn default_backup_base_url() -> String {
+    "https://openrouter.ai/api/v1".to_string()
 }
 
 impl Default for AiConfig {
@@ -80,6 +95,9 @@ impl Default for AiConfig {
             model: default_model(),
             openai_base_url: default_openai_base_url(),
             auto_solve: false,
+            backup_api_key: String::new(),
+            backup_model: default_backup_model(),
+            backup_base_url: default_backup_base_url(),
         }
     }
 }

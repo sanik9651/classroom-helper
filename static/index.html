@@ -135,6 +135,16 @@
             <label>Base URL (для OpenAI-совместимого API)</label>
             <input type="text" id="cfgBaseUrl" placeholder="https://api.openai.com/v1" />
           </div>
+          <details style="margin-top:10px;">
+            <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--accent);">🛡️ Резервный API (если основной перегружен 503)</summary>
+            <p class="hint">Например, бесплатный ключ <a href="https://openrouter.ai/keys" target="_blank">OpenRouter</a> — если Gemini перегружен, программа автоматически переключится на него.</p>
+            <label>Резервный API-ключ</label>
+            <input type="password" id="cfgBackupKey" placeholder="sk-or-v1-... (необязательно)" />
+            <label>Резервная модель</label>
+            <input type="text" id="cfgBackupModel" placeholder="qwen/qwen2.5-vl-72b-instruct:free" />
+            <label>Резервный Base URL</label>
+            <input type="text" id="cfgBackupUrl" placeholder="https://openrouter.ai/api/v1" />
+          </details>
         </div>
 
         <div class="form-group">
