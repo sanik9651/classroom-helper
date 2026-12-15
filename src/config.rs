@@ -160,9 +160,7 @@ pub struct TextbooksConfig {
 }
 
 fn default_paragraph_offsets() -> HashMap<String, i32> {
-    let mut m = HashMap::new();
-    m.insert("algebra_11.pdf".to_string(), 1);
-    m
+    HashMap::new()
 }
 
 impl Default for TextbooksConfig {
@@ -200,16 +198,46 @@ impl Default for AppConfig {
 
 impl AppConfig {
     pub fn load_or_create(path: &Path) -> Result<Self> {
-        if path.exists() {
+        let mut cfg = if path.exists() {
             let raw = fs::read_to_string(path)
                 .with_context(|| format!("Failed to read config file {}", path.display()))?;
-            let cfg: AppConfig = toml::from_str(&raw)
-                .with_context(|| format!("Failed to parse TOML in {}", path.display()))?;
-            Ok(cfg)
+            toml::from_str(&raw)
+                .with_context(|| format!("Failed to parse TOML in {}", path.display()))?
         } else {
             let cfg = Self::default();
             cfg.save(path)?;
-            Ok(cfg)
+            cfg
+        };
+        cfg.apply_env_overrides();
+        Ok(cfg)
+    }
+
+    pub fn apply_env_overrides(&mut self) {
+        if let Ok(v) = std::env::var("AI_PROVIDER") {
+            if !v.trim().is_empty() { self.ai.provider = v.trim().to_string(); }
+        }
+        if let Ok(v) = std::env::var("GEMINI_API_KEY") {
+            if !v.trim().is_empty() {
+                self.ai.api_key = v.trim().to_string();
+                if self.ai.provider == "agy" {
+                    self.ai.provider = "gemini".to_string();
+                }
+            }
+        }
+        if let Ok(v) = std::env::var("AI_MODEL") {
+            if !v.trim().is_empty() { self.ai.model = v.trim().to_string(); }
+        }
+        if let Ok(v) = std::env::var("BACKUP_API_KEY") {
+            if !v.trim().is_empty() { self.ai.backup_api_key = v.trim().to_string(); }
+        }
+        if let Ok(v) = std::env::var("BACKUP_MODEL") {
+            if !v.trim().is_empty() { self.ai.backup_model = v.trim().to_string(); }
+        }
+        if let Ok(v) = std::env::var("GOOGLE_CLIENT_ID") {
+            if !v.trim().is_empty() { self.google.client_id = v.trim().to_string(); }
+        }
+        if let Ok(v) = std::env::var("GOOGLE_CLIENT_SECRET") {
+            if !v.trim().is_empty() { self.google.client_secret = v.trim().to_string(); }
         }
     }
 

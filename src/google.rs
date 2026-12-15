@@ -41,6 +41,9 @@ impl GoogleClient {
 
     pub fn has_tokens(&self) -> bool {
         Path::new(&self.cfg.tokens_path).exists()
+            || std::env::var("GOOGLE_REFRESH_TOKEN")
+                .map(|v| !v.trim().is_empty())
+                .unwrap_or(false)
     }
 
     pub fn redirect_uri(&self) -> String {
@@ -219,6 +222,15 @@ impl GoogleClient {
     }
 
     pub async fn get_valid_access_token(&self) -> Result<String> {
+        if !Path::new(&self.cfg.tokens_path).exists() {
+            if let Ok(rt) = std::env::var("GOOGLE_REFRESH_TOKEN") {
+                if !rt.trim().is_empty() {
+                    let new_tokens = self.refresh_access_token(rt.trim()).await?;
+                    self.save_tokens(&new_tokens)?;
+                    return Ok(new_tokens.access_token);
+                }
+            }
+        }
         let raw = fs::read_to_string(&self.cfg.tokens_path)
             .context("Токены Google не найдены. Сначала нажмите 'Войти в Google'")?;
         let tokens: StoredTokens = serde_json::from_str(&raw)?;
