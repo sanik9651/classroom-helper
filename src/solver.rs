@@ -66,19 +66,95 @@ impl Solver {
         assignment: &Assignment,
         extra_instruction: Option<&str>,
     ) -> Result<Solution> {
+        self.solve_assignment_with_progress(ai_cfg, student_cfg, assignment, extra_instruction, |_| {})
+            .await
+    }
+
+    pub async fn solve_assignment_with_progress<F>(
+        &self,
+        ai_cfg: &AiConfig,
+        student_cfg: &StudentConfig,
+        assignment: &Assignment,
+        extra_instruction: Option<&str>,
+        mut on_progress: F,
+    ) -> Result<Solution>
+    where
+        F: FnMut(String),
+    {
         let system_prompt = build_system_prompt(student_cfg);
         let (user_prompt, images) = build_user_prompt(assignment, extra_instruction);
-        let raw_text = self
-            .call_provider(ai_cfg, &system_prompt, &user_prompt, assignment, &images)
-            .await?;
 
-        let parsed = parse_solution_response(&raw_text);
+        // If <= 6 images (or agy CLI which reads files directly), solve in one call
+        if images.len() <= 6 || ai_cfg.provider == "agy" {
+            let raw_text = self
+                .call_provider(ai_cfg, &system_prompt, &user_prompt, assignment, &images)
+                .await?;
+
+            let parsed = parse_solution_response(&raw_text);
+            return Ok(Solution {
+                assignment_id: assignment.id.clone(),
+                summary: parsed.summary,
+                tasks: parsed.tasks,
+                artifacts: parsed.artifacts,
+                raw_markdown: raw_text,
+                model_used: format!("{}:{}", ai_cfg.provider, ai_cfg.model),
+                updated_at: Utc::now().to_rfc3339(),
+            });
+        }
+
+        // Batch large photo sets (e.g. 20-30 photos) into chunks of 5 to avoid API size/timeout limits
+        let total = images.len();
+        let chunks: Vec<&[(String, String)]> = images.chunks(5).collect();
+        let total_chunks = chunks.len();
+        let mut all_tasks = Vec::new();
+        let mut all_artifacts = Vec::new();
+        let mut summaries = Vec::new();
+        let mut raw_parts = Vec::new();
+
+        for (idx, chunk) in chunks.iter().enumerate() {
+            let start_num = idx * 5 + 1;
+            let end_num = (idx * 5 + chunk.len()).min(total);
+            on_progress(format!(
+                "Решаю часть {}/{} (фото {}-{} из {})...",
+                idx + 1,
+                total_chunks,
+                start_num,
+                end_num,
+                total
+            ));
+
+            let chunk_prompt = format!(
+                "{}\n\n[ПАКЕТ {}/{}: сейчас прикреплены фото {}–{} из {}. Реши все задания, которые видны на этих фото!]",
+                user_prompt,
+                idx + 1,
+                total_chunks,
+                start_num,
+                end_num,
+                total
+            );
+
+            let raw_text = self
+                .call_provider(ai_cfg, &system_prompt, &chunk_prompt, assignment, chunk)
+                .await?;
+            let parsed = parse_solution_response(&raw_text);
+            if !parsed.summary.trim().is_empty() {
+                summaries.push(parsed.summary);
+            }
+            all_tasks.extend(parsed.tasks);
+            all_artifacts.extend(parsed.artifacts);
+            raw_parts.push(raw_text);
+        }
+
         Ok(Solution {
             assignment_id: assignment.id.clone(),
-            summary: parsed.summary,
-            tasks: parsed.tasks,
-            artifacts: parsed.artifacts,
-            raw_markdown: raw_text,
+            summary: if summaries.is_empty() {
+                format!("Решено {} фото", total)
+            } else {
+                summaries.join(" ")
+            },
+            tasks: all_tasks,
+            artifacts: all_artifacts,
+            raw_markdown: raw_parts.join("\n\n---\n\n"),
             model_used: format!("{}:{}", ai_cfg.provider, ai_cfg.model),
             updated_at: Utc::now().to_rfc3339(),
         })
@@ -432,7 +508,12 @@ fn build_user_prompt(
         if let Some(local_path) = &m.local_path {
             if let Some(mime) = &m.mime_type {
                 if mime.starts_with("image/") && Path::new(local_path).exists() {
-                    if let Ok(bytes) = fs::read(local_path) {
+                    if let Some((opt_path, opt_mime)) = normalize_image_to_jpeg(local_path) {
+                        if let Ok(bytes) = fs::read(&opt_path) {
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                            images.push((opt_mime, b64));
+                        }
+                    } else if let Ok(bytes) = fs::read(local_path) {
                         let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
                         images.push((mime.clone(), b64));
                     }
@@ -462,6 +543,76 @@ fn build_user_prompt(
     }
 
     (prompt, images)
+}
+
+/// Converts HEIC/HEIF/huge phone photos into a compact <=1600px JPEG cached next to the original.
+pub fn normalize_image_to_jpeg(path: &str) -> Option<(String, String)> {
+    let opt_path = format!("{}.opt.jpg", path);
+    if Path::new(&opt_path).exists() {
+        return Some((opt_path, "image/jpeg".to_string()));
+    }
+
+    let lower = path.to_lowercase();
+    let mut src_for_pil = path.to_string();
+    let tmp_jpg = format!("{}.tmp.jpg", path);
+
+    if lower.ends_with(".heic") || lower.ends_with(".heif") {
+        let heif_ok = std::process::Command::new("heif-convert")
+            .arg("-q")
+            .arg("85")
+            .arg(path)
+            .arg(&tmp_jpg)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if heif_ok && Path::new(&tmp_jpg).exists() {
+            src_for_pil = tmp_jpg.clone();
+        } else {
+            let im_ok = std::process::Command::new("convert")
+                .arg(path)
+                .arg(&tmp_jpg)
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            if im_ok && Path::new(&tmp_jpg).exists() {
+                src_for_pil = tmp_jpg.clone();
+            } else {
+                return None;
+            }
+        }
+    }
+
+    let py = r#"
+import sys
+from PIL import Image, ImageOps
+src, dst = sys.argv[1], sys.argv[2]
+im = Image.open(src)
+im = ImageOps.exif_transpose(im)
+if im.mode not in ("RGB", "L"):
+    im = im.convert("RGB")
+elif im.mode == "L":
+    im = im.convert("RGB")
+im.thumbnail((1600, 1600))
+im.save(dst, "JPEG", quality=82, optimize=True)
+"#;
+    let ok = std::process::Command::new("python3")
+        .arg("-c")
+        .arg(py)
+        .arg(&src_for_pil)
+        .arg(&opt_path)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    if Path::new(&tmp_jpg).exists() {
+        let _ = fs::remove_file(&tmp_jpg);
+    }
+
+    if ok && Path::new(&opt_path).exists() {
+        Some((opt_path, "image/jpeg".to_string()))
+    } else {
+        None
+    }
 }
 
 #[derive(Deserialize)]

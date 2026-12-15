@@ -563,19 +563,51 @@ async fn api_solve_assignment(
     }
 
     let extra = body.and_then(|b| b.0.extra_instruction);
-    match state
-        .solver
-        .solve_assignment(&cfg.ai, &cfg.student, &assignment, extra.as_deref())
-        .await
     {
-        Ok(sol) => {
-            if let Err(e) = state.db.save_solution(&sol) {
-                return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
-            }
-            Json(sol).into_response()
+        let mut st = state.sync_status.write().unwrap();
+        if st.auto_solving {
+            return Json(json!({ "ok": true, "already_running": true })).into_response();
         }
-        Err(e) => err_resp(StatusCode::BAD_REQUEST, e).into_response(),
+        st.auto_solving = true;
+        st.last_error = None;
+        st.message = format!("Решаю: {}...", assignment.title);
     }
+
+    let bg_state = state.clone();
+    tokio::spawn(async move {
+        let st_prog = bg_state.clone();
+        let res = bg_state
+            .solver
+            .solve_assignment_with_progress(
+                &cfg.ai,
+                &cfg.student,
+                &assignment,
+                extra.as_deref(),
+                |msg| {
+                    let mut st = st_prog.sync_status.write().unwrap();
+                    st.message = msg;
+                },
+            )
+            .await;
+
+        match res {
+            Ok(sol) => {
+                let _ = bg_state.db.save_solution(&sol);
+                let mut st = bg_state.sync_status.write().unwrap();
+                st.auto_solving = false;
+                st.last_error = None;
+                st.message = format!("Готово! Решено: {}", assignment.title);
+            }
+            Err(e) => {
+                let mut st = bg_state.sync_status.write().unwrap();
+                st.auto_solving = false;
+                st.last_error = Some(e.to_string());
+                st.message = format!("Ошибка: {}", e);
+            }
+        }
+    });
+
+    Json(json!({ "ok": true, "started": true })).into_response()
 }
 
 #[derive(Deserialize)]

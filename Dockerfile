@@ -9,6 +9,8 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
     poppler-utils \
     python3 \
+    python3-pil \
+    libheif-examples \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

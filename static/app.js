@@ -377,15 +377,13 @@ async function solveCurrent(extraInstruction = null) {
   btn.disabled = true;
   btn.textContent = "⏳ Решаю...";
   try {
-    const sol = await api(`/api/assignments/${encodeURIComponent(id)}/solve`, {
+    await api(`/api/assignments/${encodeURIComponent(id)}/solve`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ extra_instruction: extraInstruction }),
     });
-    showToast("Решение готово!");
-    await loadAssignments();
-    const data = await api(`/api/assignments/${encodeURIComponent(id)}`);
-    renderDetailPane(data.assignment, sol);
+    showToast("Решаю задание в фоне...");
+    await loadStatus();
   } catch (e) {
     showToast(e.message, true);
     btn.disabled = false;
