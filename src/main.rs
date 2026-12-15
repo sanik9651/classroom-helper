@@ -1,3 +1,4 @@
+mod backup;
 mod config;
 mod db;
 mod docgen;
@@ -29,6 +30,13 @@ async fn main() -> Result<()> {
     cfg.ensure_dirs()?;
 
     let db = Database::open(&PathBuf::from("data/classroom.db"))?;
+    if db.list_assignments(None).map(|v| v.is_empty()).unwrap_or(true) {
+        match backup::restore_from_gist(&db, &cfg.google.tokens_path).await {
+            Ok(true) => println!("Восстановлена база из GitHub Gist!"),
+            Ok(false) => {}
+            Err(e) => eprintln!("Не удалось восстановить бэкап из Gist: {}", e),
+        }
+    }
     db.ensure_custom_courses()?;
     let env_port = std::env::var("PORT")
         .ok()

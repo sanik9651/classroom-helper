@@ -274,6 +274,15 @@ impl GoogleClient {
             if cid.is_empty() {
                 continue;
             }
+            let lower_cname = cname.to_lowercase();
+            let is_old_grade = (lower_cname.starts_with("9-")
+                || lower_cname.starts_with("9 ")
+                || lower_cname.starts_with("10-")
+                || lower_cname.starts_with("10 "))
+                && !lower_cname.contains("11");
+            if is_old_grade {
+                continue;
+            }
             db.upsert_course(&Course {
                 id: cid.clone(),
                 name: cname.clone(),
@@ -290,7 +299,7 @@ impl GoogleClient {
             let cw_resp = self
                 .http
                 .get(&cw_url)
-                .query(&[("pageSize", "12"), ("orderBy", "updateTime desc")])
+                .query(&[("pageSize", "8"), ("orderBy", "updateTime desc")])
                 .bearer_auth(&token)
                 .send()
                 .await?;
@@ -322,6 +331,7 @@ impl GoogleClient {
                     .unwrap_or_else(|| "NEW".to_string());
 
                 let existing = db.get_assignment(&wid)?;
+                let is_turned_in = submission_state == "TURNED_IN" || submission_state == "RETURNED";
                 let mut materials = Vec::new();
                 if let Some(mats) = w["materials"].as_array() {
                     for m in mats {
@@ -343,6 +353,21 @@ impl GoogleClient {
 
                         if let Some(item) = reused {
                             materials.push(item);
+                        } else if is_turned_in {
+                            // Skip downloading Drive files/forms for already turned-in assignments
+                            if let Some(df) = m.get("driveFile").and_then(|v| v.get("driveFile")) {
+                                if let Some(fid) = df["id"].as_str() {
+                                    materials.push(MaterialItem {
+                                        kind: "drive_file".to_string(),
+                                        title: df["title"].as_str().unwrap_or("Файл Drive").to_string(),
+                                        url: df["alternateLink"].as_str().unwrap_or("").to_string(),
+                                        mime_type: None,
+                                        file_id: Some(fid.to_string()),
+                                        local_path: None,
+                                        extracted_text: None,
+                                    });
+                                }
+                            }
                         } else if let Some(item) = self.extract_material(&token, m).await {
                             materials.push(item);
                         }

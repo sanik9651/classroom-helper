@@ -83,6 +83,15 @@ pub struct ChatMessage {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupData {
+    pub courses: Vec<Course>,
+    pub assignments: Vec<Assignment>,
+    pub solutions: Vec<Solution>,
+    pub chat_messages: Vec<ChatMessage>,
+    pub google_tokens_json: Option<String>,
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
 }
@@ -591,5 +600,62 @@ impl Database {
             out.push(r?);
         }
         Ok(out)
+    }
+
+    pub fn export_backup(&self, tokens_path: &str) -> Result<BackupData> {
+        let courses = self.list_courses()?;
+        let assignments = self.list_assignments(None)?;
+        let mut solutions = Vec::new();
+        let mut chat_messages = Vec::new();
+        for a in &assignments {
+            if let Ok(Some(s)) = self.get_solution(&a.id) {
+                solutions.push(s);
+            }
+            if let Ok(msgs) = self.list_chat_messages(&a.id) {
+                chat_messages.extend(msgs);
+            }
+        }
+        let google_tokens_json = std::fs::read_to_string(tokens_path).ok();
+        Ok(BackupData {
+            courses,
+            assignments,
+            solutions,
+            chat_messages,
+            google_tokens_json,
+        })
+    }
+
+    pub fn import_backup(&self, data: &BackupData, tokens_path: &str) -> Result<()> {
+        for c in &data.courses {
+            let _ = self.upsert_course(c);
+        }
+        for a in &data.assignments {
+            let _ = self.upsert_assignment(a);
+            if !a.manual_context.is_empty() || !a.textbook_context.is_empty() {
+                let _ = self.update_assignment_context(
+                    &a.id,
+                    Some(&a.manual_context),
+                    Some(&a.textbook_context),
+                );
+            }
+        }
+        for s in &data.solutions {
+            let _ = self.save_solution(s);
+        }
+        {
+            let conn = self.conn.lock().unwrap();
+            for m in &data.chat_messages {
+                let _ = conn.execute(
+                    "INSERT OR IGNORE INTO chat_messages (assignment_id, role, content, created_at) VALUES (?1, ?2, ?3, ?4)",
+                    params![m.assignment_id, m.role, m.content, m.created_at],
+                );
+            }
+        }
+        if let Some(tok) = &data.google_tokens_json {
+            if !Path::new(tokens_path).exists() {
+                let _ = std::fs::write(tokens_path, tok);
+            }
+        }
+        Ok(())
     }
 }

@@ -1,3 +1,4 @@
+use crate::backup;
 use crate::config::AppConfig;
 use crate::db::{Assignment, Course, Database, MaterialItem};
 use crate::google::GoogleClient;
@@ -89,6 +90,19 @@ async fn serve_js() -> Response {
         include_str!("../static/app.js"),
     )
         .into_response()
+}
+
+fn spawn_backup(state: &SharedState) {
+    if backup::gist_configured().is_none() {
+        return;
+    }
+    let st = state.clone();
+    tokio::spawn(async move {
+        let tokens_path = st.config.read().unwrap().google.tokens_path.clone();
+        if let Err(e) = backup::push_to_gist(&st.db, &tokens_path).await {
+            tracing::warn!("Gist backup failed: {}", e);
+        }
+    });
 }
 
 fn err_resp(status: StatusCode, msg: impl std::fmt::Display) -> (StatusCode, Json<serde_json::Value>) {
@@ -195,9 +209,12 @@ async fn api_oauth2_callback(
     let cfg = state.config.read().unwrap().google.clone();
     let gc = GoogleClient::new(cfg);
     match gc.complete_oauth_code(&code, &redirect_uri).await {
-        Ok(_) => Html(
-            "<html><body style='font-family:sans-serif;background:#090a10;color:#f9f8ff;text-align:center;padding:50px;'><h2>✅ Google аккаунт подключён!</h2><p>Перенаправляю обратно...</p><script>setTimeout(()=>window.location.href='/',1200);</script></body></html>".to_string(),
-        ),
+        Ok(_) => {
+            spawn_backup(&state);
+            Html(
+                "<html><body style='font-family:sans-serif;background:#090a10;color:#f9f8ff;text-align:center;padding:50px;'><h2>✅ Google аккаунт подключён!</h2><p>Перенаправляю обратно...</p><script>setTimeout(()=>window.location.href='/',1200);</script></body></html>".to_string(),
+            )
+        }
         Err(e) => Html(format!(
             "<html><body style='font-family:sans-serif;background:#090a10;color:#f9f8ff;text-align:center;padding:50px;'><h2>Ошибка обмена токена</h2><p>{}</p><a href='/' style='color:#ad80ff;'>Вернуться</a></body></html>",
             e
@@ -260,8 +277,9 @@ pub async fn run_background_sync(state: SharedState) {
 
             // Auto-solve only if explicitly enabled in config (disabled by default to save tokens)
             if cfg.ai.auto_solve {
-                auto_solve_pending(state).await;
+                auto_solve_pending(state.clone()).await;
             }
+            spawn_backup(&state);
         }
         Err(e) => {
             let mut st = state.sync_status.write().unwrap();
@@ -436,6 +454,7 @@ async fn api_create_manual_assignment(
     if let Err(e) = state.db.upsert_assignment(&assignment) {
         return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
+    spawn_backup(&state);
     Json(assignment).into_response()
 }
 
@@ -593,6 +612,7 @@ async fn api_solve_assignment(
         match res {
             Ok(sol) => {
                 let _ = bg_state.db.save_solution(&sol);
+                spawn_backup(&bg_state);
                 let mut st = bg_state.sync_status.write().unwrap();
                 st.auto_solving = false;
                 st.last_error = None;
@@ -623,6 +643,7 @@ async fn api_toggle_copied(
     if let Err(e) = state.db.set_copied_to_notebook(&id, req.copied) {
         return err_resp(StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
+    spawn_backup(&state);
     Json(json!({ "ok": true, "copied": req.copied })).into_response()
 }
 
@@ -681,6 +702,7 @@ async fn api_post_chat(
             if let Some(ref sol) = outcome.updated_solution {
                 let _ = state.db.save_solution(sol);
             }
+            spawn_backup(&state);
             let assistant_msg = state
                 .db
                 .add_chat_message(&id, "assistant", &outcome.reply)
